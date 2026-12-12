@@ -1,0 +1,75 @@
+# STAGE 1: train only the new DFlash2 modules (SPECFORGE_TRAINABLE_REGEX) on the frozen converted backbone.
+# Fine-tune the Ornith-1.5-9B DFlash drafter (trained at block 16) at the served block size 8, on Ornith's
+# own sampled outputs from TRAIN-split agent sessions (harness/tools/build_drafter_data.py). Two capture
+# servers (GPUs 0-1) feed six trainer ranks (GPUs 2-7). Cache and outputs on /code/training_code/work.
+model:
+  target_model_path: "/code/models/Ornith-1.5-9B"
+  draft_model_config: "/code/training_code/work/dflash2_init/config.json"
+  draft_checkpoint_path: "/code/training_code/work/dflash2_init"
+  draft_block_size: 8
+  target_backend: "sglang"
+  trust_remote_code: true
+  embedding_key: "model.language_model.embed_tokens.weight"
+  lm_head_key: "lm_head.weight"
+  torch_dtype: "bfloat16"
+  mask_token_id: 248077
+data:
+  train_data_path: "/code/training_code/data/train_all.jsonl"
+  max_length: 8192
+  chat_template: "qwen3.5"
+  is_preformatted: true
+  build_dataset_num_proc: 32
+  cache_dir: "/code/training_code/work/specforge_cache"
+training:
+  strategy: "dflash"
+  num_epochs: 1
+  max_steps: 600
+  batch_size: 1
+  accumulation_steps: 2
+  learning_rate: 0.0005
+  warmup_ratio: 0.1
+  max_grad_norm: 1
+  attention_backend: "flex_attention"
+  num_anchors: 512
+  loss_decay_gamma: 7
+  save_interval: 300
+  log_interval: 10
+  dist_timeout: 30
+  seed: 42
+tracking:
+  report_to: "none"
+
+runtime:
+  producer_lease: 4
+  producer_concurrency: 4
+  in_flight_high_watermark: 96
+  in_flight_low_watermark: 48
+run_id: "B1-dflash2-new-modules"
+output_dir: "/code/training_code/work/drafter_runB1"
+
+deployment:
+  mode: disaggregated
+  trainer:
+    nnodes: 1
+    nproc_per_node: 3
+    master_port: 29600
+  disaggregated:
+    control_dir: /code/training_code/work/drafter_runB1/control
+    backend: mooncake
+    client_buffer_size: 2147483648
+    managed_local:
+      trainer_cuda_visible_devices: ["5", "6", "7"]
+      mooncake:
+        protocol: tcp
+        rpc_port: 36551
+        metadata_port: 36880
+        metrics_port: 36903
+        # ~0.5 GB of bf16 hidden states per 8192-token sample: the 500 ms default lease expires mid-fetch.
+        default_kv_lease_ttl_ms: 30000
+        global_segment_size_bytes: 68719476736
+        local_buffer_size_bytes: 1073741824
+      capture_servers:
+        - port: 30010
+          cuda_visible_devices: ["4"]
+          tp_size: 1
+          mem_fraction_static: 0.6
