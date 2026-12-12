@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+data/
+models/
+harness/parsed/
+harness/logs/
+harness/runs/
+training/work/
+training/base/
